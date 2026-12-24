@@ -39,6 +39,7 @@ type Config struct {
 
 	// Gemini AI
 	GeminiAPIKey string
+	GeminiModel  string
 }
 
 // Load reads environment variables and returns a Config struct.
@@ -70,6 +71,7 @@ func Load() *Config {
 		WahaAPIKey:  envOrDefault("WAHA_API_KEY", ""),
 
 		GeminiAPIKey: envOrDefault("GEMINI_API_KEY", ""),
+		GeminiModel:  envOrDefault("GEMINI_MODEL", ""),
 	}
 }
 

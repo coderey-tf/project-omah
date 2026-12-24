@@ -84,40 +84,72 @@ Jika total tidak ditemukan, beri angka 0. Balas HANYA JSON tanpa markdown atau p
 					},
 				},
 			},
+			"generationConfig": map[string]any{
+				"responseMimeType": "application/json",
+				"temperature":      0.1,
+			},
 		}
 
 		jsonBytes, _ := json.Marshal(reqBody)
-		url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=%s", cfg.GeminiAPIKey)
+
+		// Model murah & akurat (gemini-3.5-flash-lite) dengan fallback ke gemini-3.8-flash
+		candidates := []string{cfg.GeminiModel, "gemini-3.5-flash-lite", "gemini-3.8-flash"}
+		seen := make(map[string]bool)
+		var models []string
+		for _, m := range candidates {
+			if m != "" && !seen[m] {
+				seen[m] = true
+				models = append(models, m)
+			}
+		}
 
 		client := &http.Client{Timeout: 30 * time.Second}
-		resp, err := client.Post(url, "application/json", bytes.NewBuffer(jsonBytes))
-		if err != nil {
-			log.Error().Err(err).Msg("Gemini API call failed")
+		var rawText string
+		var lastErr string
+
+		for _, model := range models {
+			url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, cfg.GeminiAPIKey)
+			resp, err := client.Post(url, "application/json", bytes.NewBuffer(jsonBytes))
+			if err != nil {
+				lastErr = err.Error()
+				log.Warn().Err(err).Str("model", model).Msg("Gemini API request failed")
+				continue
+			}
+
+			var geminiResp struct {
+				Candidates []struct {
+					Content struct {
+						Parts []struct {
+							Text string `json:"text"`
+						} `json:"parts"`
+					} `json:"content"`
+				} `json:"candidates"`
+			}
+
+			if resp.StatusCode != http.StatusOK {
+				lastErr = fmt.Sprintf("model %s returned status %d", model, resp.StatusCode)
+				log.Warn().Int("status", resp.StatusCode).Str("model", model).Msg("Gemini API non-200 response")
+				resp.Body.Close()
+				continue
+			}
+
+			decodeErr := json.NewDecoder(resp.Body).Decode(&geminiResp)
+			resp.Body.Close()
+
+			if decodeErr == nil && len(geminiResp.Candidates) > 0 && len(geminiResp.Candidates[0].Content.Parts) > 0 {
+				rawText = geminiResp.Candidates[0].Content.Parts[0].Text
+				break
+			}
+			lastErr = fmt.Sprintf("model %s returned empty or invalid response", model)
+		}
+
+		if rawText == "" {
+			log.Error().Str("lastError", lastErr).Msg("All Gemini receipt models failed")
 			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
 				"success": false,
-				"error":   "Gagal menghubungi layanan AI Gemini",
+				"error":   "Gagal memproses struk dengan layanan AI Gemini",
 			})
 		}
-		defer resp.Body.Close()
-
-		var geminiResp struct {
-			Candidates []struct {
-				Content struct {
-					Parts []struct {
-						Text string `json:"text"`
-					} `json:"parts"`
-				} `json:"content"`
-			} `json:"candidates"`
-		}
-
-		if err := json.NewDecoder(resp.Body).Decode(&geminiResp); err != nil || len(geminiResp.Candidates) == 0 {
-			return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-				"success": false,
-				"error":   "Gagal memparsing respon dari model AI",
-			})
-		}
-
-		rawText := geminiResp.Candidates[0].Content.Parts[0].Text
 
 		return c.JSON(fiber.Map{
 			"success": true,

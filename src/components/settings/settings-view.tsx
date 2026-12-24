@@ -32,6 +32,7 @@ import { formatRupiah } from "@/lib/utils";
 import { createInvitationAction, removeMemberAction, signOutAction } from "@/actions/auth-actions";
 import { createWalletAction, deleteWalletAction } from "@/actions/wallet-actions";
 import { createCategoryAction, deleteCategoryAction } from "@/actions/category-actions";
+import { updatePeriodStartDayAction } from "@/actions/household-actions";
 import { NotificationChannelsCard, ProfileWithChannels } from "./notification-channels-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
@@ -98,6 +99,25 @@ export function SettingsView({ initialData }: SettingsViewProps) {
   const [isGeneratingInvite, setIsGeneratingInvite] = useState(false);
   const [householdName, setHouseholdName] = useState(initialData.household.name);
   const [periodDay, setPeriodDay] = useState(initialData.household.periodStartDay);
+  const [isSavingPeriod, setIsSavingPeriod] = useState(false);
+  const [periodSaved, setPeriodSaved] = useState(false);
+  const [periodError, setPeriodError] = useState<string | null>(null);
+
+  const handleSavePeriod = async () => {
+    setIsSavingPeriod(true);
+    setPeriodError(null);
+    setPeriodSaved(false);
+    const res = await updatePeriodStartDayAction(periodDay);
+    setIsSavingPeriod(false);
+    if (res.success && res.periodStartDay) {
+      setPeriodDay(res.periodStartDay);
+      setPeriodSaved(true);
+      router.refresh();
+      setTimeout(() => setPeriodSaved(false), 2500);
+    } else {
+      setPeriodError(res.error || "Gagal menyimpan");
+    }
+  };
 
   const icalUrl = typeof window !== "undefined"
     ? `${window.location.origin}/api/ical/${initialData.household.icalToken}`
@@ -456,19 +476,41 @@ export function SettingsView({ initialData }: SettingsViewProps) {
             <label className="block text-xs font-semibold text-text-black-soft mb-1.5">
               HARI AWAL PERIODE GAJIAN / ANGGARAN
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="number"
                 min={1}
                 max={28}
                 value={periodDay}
-                onChange={(e) => setPeriodDay(Number(e.target.value))}
+                onChange={(e) => {
+                  setPeriodDay(Number(e.target.value));
+                  setPeriodSaved(false);
+                  setPeriodError(null);
+                }}
                 className="w-24 rounded-[8px] border border-border-input bg-canvas px-3 py-2 text-xs font-bold text-text-black focus:outline-none focus:border-green-accent"
               />
+              <button
+                type="button"
+                onClick={handleSavePeriod}
+                disabled={isSavingPeriod}
+                className="btn-pill inline-flex items-center gap-1.5 bg-starbucks-green hover:bg-green-accent disabled:opacity-50 text-white px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
+              >
+                {periodSaved ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Tersimpan!</span>
+                  </>
+                ) : (
+                  <span>{isSavingPeriod ? "Menyimpan..." : "Simpan"}</span>
+                )}
+              </button>
               <span className="text-xs text-text-black-soft">
                 Tiap tanggal {periodDay} setiap bulan
               </span>
             </div>
+            {periodError && (
+              <p className="text-xs text-red-600 mt-1.5">{periodError}</p>
+            )}
           </div>
 
           <div>
