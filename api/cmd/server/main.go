@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/helmet"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -42,16 +43,19 @@ func main() {
 	app := fiber.New(fiber.Config{
 		AppName:        "OmahKu API",
 		ErrorHandler:   handler.ErrorHandler,
-		ReadBufferSize: 32 * 1024, // 32KB to allow large localhost cookies and auth headers
+		ReadBufferSize: 32 * 1024,         // 32KB to allow large cookies and auth headers
+		BodyLimit:      20 * 1024 * 1024,  // 20MB max body size
 	})
 
 	// Global middleware
 	app.Use(recover.New())
+	app.Use(helmet.New())
+	allowCredentials := cfg.CorsOrigins != "*"
 	app.Use(cors.New(cors.Config{
 		AllowOrigins:     cfg.CorsOrigins,
 		AllowHeaders:     "Origin, Content-Type, Accept, Authorization",
 		AllowMethods:     "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-		AllowCredentials: true,
+		AllowCredentials: allowCredentials,
 	}))
 	app.Use(middleware.RequestLogger())
 

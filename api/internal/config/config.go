@@ -20,6 +20,9 @@ type Config struct {
 	SupabaseJWTSecret string
 	SupabaseJWKSURL   string
 
+	// Auth / Session
+	SessionSecret string
+
 	// CORS
 	CorsOrigins string
 
@@ -54,6 +57,8 @@ func Load() *Config {
 		SupabaseJWTSecret: envOrDefault("SUPABASE_JWT_SECRET", ""),
 		SupabaseJWKSURL:   envOrDefault("SUPABASE_JWKS_URL", ""),
 
+		SessionSecret: envOrDefault("SESSION_SECRET", ""),
+
 		CorsOrigins: envOrDefault("CORS_ORIGINS", "http://localhost:3000"),
 
 		CronSecret: envOrDefault("CRON_SECRET", ""),
@@ -71,12 +76,6 @@ func Load() *Config {
 // IsProduction returns true if the app is running in production mode.
 func (c *Config) IsProduction() bool {
 	return strings.ToLower(c.AppEnv) == "production"
-}
-
-// IsTestingMode returns true when Supabase auth is not configured,
-// meaning we fall back to omah_session cookie-based auth.
-func (c *Config) IsTestingMode() bool {
-	return c.SupabaseAnonKey == "" || c.SupabaseAnonKey == "placeholder-anon-key"
 }
 
 func envOrDefault(key, defaultValue string) string {

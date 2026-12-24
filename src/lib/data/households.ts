@@ -3,10 +3,7 @@ import crypto from "crypto";
 import { CategoryKind } from "@prisma/client";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-
-export const TEST_HOUSEHOLD_ID = "a0000000-0000-4000-8000-000000000001";
-export const TEST_ADMIN_ID = "a0000000-0000-4000-8000-000000000002";
-export const TEST_PARTNER_ID = "a0000000-0000-4000-8000-000000000003";
+import { verifySessionCookie } from "@/lib/session";
 
 export async function getOrCreateDefaultHousehold(preferredHouseholdId?: string) {
   let targetHouseholdId: string | null = preferredHouseholdId || null;
@@ -15,20 +12,9 @@ export async function getOrCreateDefaultHousehold(preferredHouseholdId?: string)
     const cookieStore = await cookies();
     const sessionRaw = cookieStore.get("omah_session")?.value;
     if (sessionRaw) {
-      try {
-        const session = JSON.parse(sessionRaw);
-        if (session.householdId) {
-          targetHouseholdId = session.householdId;
-        } else if (
-          session.isTesting ||
-          session.email?.includes("test") ||
-          session.id === TEST_ADMIN_ID ||
-          session.id === "admin-test-id"
-        ) {
-          targetHouseholdId = TEST_HOUSEHOLD_ID;
-        }
-      } catch {
-        // ignore JSON parse error
+      const session = verifySessionCookie(sessionRaw);
+      if (session?.householdId) {
+        targetHouseholdId = session.householdId;
       }
     }
 
@@ -64,28 +50,14 @@ export async function getOrCreateDefaultHousehold(preferredHouseholdId?: string)
     if (found) return found;
   }
 
-  // 2. Fallback: prefer the primary production household (non-testing)
+  // 2. Fallback: get the first existing household
   let household = await prisma.household.findFirst({
-    where: {
-      id: { not: TEST_HOUSEHOLD_ID },
-    },
     include: {
       wallets: true,
       categories: true,
       profiles: true,
     },
   });
-
-  // 3. If no other household exists, get any first household
-  if (!household) {
-    household = await prisma.household.findFirst({
-      include: {
-        wallets: true,
-        categories: true,
-        profiles: true,
-      },
-    });
-  }
 
   if (!household) {
     const adminProfileId = crypto.randomUUID();

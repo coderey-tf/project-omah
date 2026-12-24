@@ -5,18 +5,68 @@ import crypto from "crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { MemberRole } from "@prisma/client";
+import { CategoryKind, MemberRole } from "@prisma/client";
 import { createClient } from "@/lib/supabase/server";
-import { TEST_HOUSEHOLD_ID, TEST_ADMIN_ID } from "@/lib/data/households";
+import { signSessionCookie } from "@/lib/session";
 
 function isSupabaseConfigured(): boolean {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  return Boolean(url && key && key !== "placeholder-anon-key");
+  return Boolean(
+    url &&
+      key &&
+      key !== "placeholder-anon-key" &&
+      key !== "your-supabase-anon-key" &&
+      !url.includes("[PROJECT_REF]") &&
+      !url.includes("placeholder")
+  );
 }
 
 function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, stored: string): boolean {
+  const parts = stored.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, "hex");
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+async function setSessionCookie(profile: {
+  id: string;
+  displayName: string;
+  role: MemberRole;
+  householdId: string;
+  email: string;
+}) {
+  const cookieStore = await cookies();
+  cookieStore.set(
+    "omah_session",
+    signSessionCookie({
+      id: profile.id,
+      displayName: profile.displayName,
+      role: profile.role,
+      householdId: profile.householdId,
+      email: profile.email,
+    }),
+    {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 60 * 60 * 24 * 30, // 30 days
+      path: "/",
+      sameSite: "lax",
+    }
+  );
 }
 
 export async function createInvitationAction(householdId: string) {
@@ -84,43 +134,12 @@ export async function acceptInvitationAction(rawToken: string, displayName: stri
       return { success: false, error: "Tautan undangan tidak valid atau tidak ditemukan" };
     }
 
-    // If invitation was already used, check if it was accepted by a profile
+    // Reject invitations that have already been used (prevent replay login)
     if (invitation.usedAt) {
-      const existingProfile = invitation.usedById
-        ? await prisma.profile.findUnique({ where: { id: invitation.usedById } })
-        : null;
-
-      if (existingProfile) {
-        // Automatically establish session for this partner so they can enter without error
-        const cookieStore = await cookies();
-        cookieStore.set(
-          "omah_session",
-          JSON.stringify({
-            id: existingProfile.id,
-            displayName: existingProfile.displayName,
-            role: existingProfile.role,
-            householdId: existingProfile.householdId,
-            email: `${existingProfile.displayName.toLowerCase().replace(/\s+/g, "")}@omah.local`,
-          }),
-          {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            maxAge: 60 * 60 * 24 * 30,
-            path: "/",
-            sameSite: "lax",
-          }
-        );
-
-        revalidatePath("/");
-        revalidatePath("/settings");
-        return {
-          success: true,
-          householdName: invitation.household.name,
-          profileName: existingProfile.displayName,
-        };
-      }
-
-      return { success: false, error: "Tautan undangan ini sudah pernah digunakan" };
+      return {
+        success: false,
+        error: "Tautan undangan ini sudah pernah digunakan. Silakan masuk melalui halaman login.",
+      };
     }
 
     if (new Date() > invitation.expiresAt) {
@@ -158,25 +177,14 @@ export async function acceptInvitationAction(rawToken: string, displayName: stri
       },
     });
 
-    // 5. Automatically create session cookie for the new member
-    const cookieStore = await cookies();
-    cookieStore.set(
-      "omah_session",
-      JSON.stringify({
-        id: newProfile.id,
-        displayName: newProfile.displayName,
-        role: MemberRole.MEMBER,
-        householdId: invitation.householdId,
-        email: `${newProfile.displayName.toLowerCase().replace(/\s+/g, "")}@omah.local`,
-      }),
-      {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        maxAge: 60 * 60 * 24 * 30,
-        path: "/",
-        sameSite: "lax",
-      }
-    );
+    // 5. Automatically create signed session cookie for the new member
+    await setSessionCookie({
+      id: newProfile.id,
+      displayName: newProfile.displayName,
+      role: MemberRole.MEMBER,
+      householdId: invitation.householdId,
+      email: `${newProfile.displayName.toLowerCase().replace(/\s+/g, "")}@omah.local`,
+    });
 
     revalidatePath("/");
     revalidatePath("/settings");
@@ -272,82 +280,44 @@ export async function removeMemberAction(householdId: string, memberProfileId: s
   }
 }
 
-export async function loginWithTestingAccountAction() {
-  try {
-    const cookieStore = await cookies();
-    cookieStore.set(
-      "omah_session",
-      JSON.stringify({
-        id: TEST_ADMIN_ID,
-        displayName: "Admin Testing",
-        role: "ADMIN",
-        email: "testing@omah.local",
-        householdId: TEST_HOUSEHOLD_ID,
-        isTesting: true,
-      }),
-      {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        maxAge: 60 * 60 * 24 * 30, // 30 days
-        path: "/",
-        sameSite: "lax",
-      }
-    );
-
-    revalidatePath("/");
-    return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Gagal masuk akun testing" };
-  }
-}
-
 export async function signInAction(email: string, password: string) {
   try {
-    if (!email || !password) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
       return { success: false, error: "Email dan kata sandi wajib diisi" };
     }
 
-    const isTestAccount =
-      email === "testing@omah.local" ||
-      email === "admin@omah.local" ||
-      email.toLowerCase().includes("test") ||
-      email.toLowerCase().includes("demo") ||
-      !isSupabaseConfigured();
+    if (isSupabaseConfigured()) {
+      const supabase = await createClient();
+      const { error } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
+      });
 
-    if (isTestAccount) {
-      const cookieStore = await cookies();
-      cookieStore.set(
-        "omah_session",
-        JSON.stringify({
-          id: TEST_ADMIN_ID,
-          displayName: "Admin Testing",
-          role: "ADMIN",
-          email: "testing@omah.local",
-          householdId: TEST_HOUSEHOLD_ID,
-          isTesting: true,
-        }),
-        {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === "production",
-          maxAge: 60 * 60 * 24 * 30,
-          path: "/",
-          sameSite: "lax",
-        }
-      );
+      if (error) {
+        return { success: false, error: error.message || "Gagal masuk ke sistem" };
+      }
 
       revalidatePath("/");
       return { success: true };
     }
 
-    const supabase = await createClient();
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
+    // Local PostgreSQL authentication
+    const profile = await prisma.profile.findUnique({
+      where: { email: normalizedEmail },
     });
 
-    if (error) {
-      return { success: false, error: error.message || "Gagal masuk ke sistem" };
+    if (!profile || !profile.passwordHash || !verifyPassword(password, profile.passwordHash)) {
+      return { success: false, error: "Email atau kata sandi salah" };
     }
+
+    await setSessionCookie({
+      id: profile.id,
+      displayName: profile.displayName,
+      role: profile.role,
+      householdId: profile.householdId,
+      email: normalizedEmail,
+    });
 
     revalidatePath("/");
     return { success: true };
@@ -361,7 +331,10 @@ export async function signInAction(email: string, password: string) {
 
 export async function signUpAction(email: string, password: string, displayName: string) {
   try {
-    if (!email || !password) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const cleanName = displayName.trim() || "Admin";
+
+    if (!normalizedEmail || !password) {
       return { success: false, error: "Email dan kata sandi wajib diisi" };
     }
 
@@ -369,55 +342,91 @@ export async function signUpAction(email: string, password: string, displayName:
       return { success: false, error: "Kata sandi minimal 6 karakter" };
     }
 
-    const isTestAccount =
-      email.toLowerCase().includes("test") ||
-      email.toLowerCase().includes("demo") ||
-      !isSupabaseConfigured();
+    if (isSupabaseConfigured()) {
+      const supabase = await createClient();
+      const { data, error } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          data: {
+            display_name: cleanName,
+          },
+        },
+      });
 
-    if (isTestAccount) {
-      const cookieStore = await cookies();
-      cookieStore.set(
-        "omah_session",
-        JSON.stringify({
-          id: TEST_ADMIN_ID,
-          displayName: displayName.trim() || "Admin Testing",
-          role: "ADMIN",
-          email,
-          householdId: TEST_HOUSEHOLD_ID,
-          isTesting: true,
-        }),
-        {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === "production",
-          maxAge: 60 * 60 * 24 * 30,
-          path: "/",
-          sameSite: "lax",
-        }
-      );
+      if (error) {
+        return { success: false, error: error.message || "Gagal mendaftarkan akun" };
+      }
 
       revalidatePath("/");
-      return { success: true, needEmailConfirmation: false };
+      return {
+        success: true,
+        needEmailConfirmation: !data.session,
+      };
     }
 
-    const supabase = await createClient();
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          display_name: displayName.trim() || "Anggota",
+    // Local PostgreSQL registration
+    const existing = await prisma.profile.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true },
+    });
+
+    if (existing) {
+      return { success: false, error: "Email sudah terdaftar. Silakan masuk." };
+    }
+
+    const profileId = crypto.randomUUID();
+    const passwordHash = hashPassword(password);
+
+    const household = await prisma.household.create({
+      data: {
+        name: `Keluarga ${cleanName}`,
+        periodStartDay: 1,
+        icalToken: crypto.randomUUID(),
+        profiles: {
+          create: [
+            {
+              id: profileId,
+              displayName: cleanName,
+              email: normalizedEmail,
+              passwordHash,
+              role: MemberRole.ADMIN,
+            },
+          ],
+        },
+        categories: {
+          create: [
+            { name: "Bahan Makanan", kind: CategoryKind.EXPENSE, icon: "Utensils" },
+            { name: "Makan Luar", kind: CategoryKind.EXPENSE, icon: "Coffee" },
+            { name: "Transportasi", kind: CategoryKind.EXPENSE, icon: "Car" },
+            { name: "Utilitas Rumah", kind: CategoryKind.EXPENSE, icon: "Zap" },
+            { name: "Kesehatan", kind: CategoryKind.EXPENSE, icon: "Heart" },
+            { name: "Gaji & Pemasukan", kind: CategoryKind.INCOME, icon: "TrendingUp" },
+            { name: "Bonus & Proyek", kind: CategoryKind.INCOME, icon: "Gift" },
+          ],
+        },
+        shoppingLists: {
+          create: [
+            {
+              name: "Kebutuhan Dapur & Mingguan",
+            },
+          ],
         },
       },
     });
 
-    if (error) {
-      return { success: false, error: error.message || "Gagal mendaftarkan akun" };
-    }
+    await setSessionCookie({
+      id: profileId,
+      displayName: cleanName,
+      role: MemberRole.ADMIN,
+      householdId: household.id,
+      email: normalizedEmail,
+    });
 
     revalidatePath("/");
     return {
       success: true,
-      needEmailConfirmation: !data.session,
+      needEmailConfirmation: false,
     };
   } catch (error: any) {
     return {
@@ -431,8 +440,10 @@ export async function signOutAction() {
   try {
     const cookieStore = await cookies();
     cookieStore.delete("omah_session");
-    const supabase = await createClient();
-    await supabase.auth.signOut().catch(() => {});
+    if (isSupabaseConfigured()) {
+      const supabase = await createClient();
+      await supabase.auth.signOut().catch(() => {});
+    }
   } catch (err) {
     console.error("Signout error:", err);
   }

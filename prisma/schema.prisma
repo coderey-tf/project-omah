@@ -162,12 +162,14 @@ model Household {
 /// id = auth.users.id (Supabase Auth). Tanpa FK ke skema auth; baris dibuat
 /// aplikasi saat pengguna membuat household atau menerima undangan.
 model Profile {
-  id          String     @id @db.Uuid
-  householdId String     @map("household_id") @db.Uuid
-  displayName String     @map("display_name")
-  role        MemberRole @default(MEMBER)
-  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id           String     @id @db.Uuid
+  householdId  String     @map("household_id") @db.Uuid
+  displayName  String     @map("display_name")
+  email        String?    @unique
+  passwordHash String?    @map("password_hash")
+  role         MemberRole @default(MEMBER)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   household           Household             @relation(fields: [householdId], references: [id], onDelete: Cascade)
   channels            NotificationChannel[]

@@ -1,7 +1,62 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-function isValidSupabaseConfig(url?: string, anonKey?: string): url is string {
+function getSessionSecret(): string | null {
+  const secret = process.env.SESSION_SECRET;
+  if (secret && secret.length >= 16) return secret;
+  if (process.env.NODE_ENV !== "production") {
+    return "dev-only-insecure-session-secret-change-me";
+  }
+  return null;
+}
+
+function base64UrlToUint8Array(base64Url: string): Uint8Array {
+  const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function hasValidOmahSession(raw: string | undefined): Promise<boolean> {
+  if (!raw) return false;
+  const secret = getSessionSecret();
+  if (!secret) return false;
+
+  try {
+    const decoded = raw.includes("%") ? decodeURIComponent(raw) : raw;
+    const dotIdx = decoded.indexOf(".");
+    if (dotIdx <= 0) return false;
+
+    const payload = decoded.slice(0, dotIdx);
+    const sig = decoded.slice(dotIdx + 1);
+    if (!payload || !sig) return false;
+
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+
+    const isValid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      base64UrlToUint8Array(sig) as BufferSource,
+      encoder.encode(payload)
+    );
+    return isValid;
+  } catch {
+    return false;
+  }
+}
+
+function isValidSupabaseConfig(url: string, anonKey: string): boolean {
   if (!url || !anonKey) return false;
   if (
     anonKey === "placeholder-anon-key" ||
@@ -36,8 +91,9 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/icons") ||
     pathname.startsWith("/favicon.ico");
 
-  // Check omah_session cookie (testing account & local session)
-  const omahSession = request.cookies.get("omah_session")?.value;
+  // Verify HMAC-signed omah_session cookie
+  const omahSessionRaw = request.cookies.get("omah_session")?.value;
+  const hasOmahSession = await hasValidOmahSession(omahSessionRaw);
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -45,7 +101,7 @@ export async function proxy(request: NextRequest) {
   let hasSupabaseUser = false;
 
   // If supabase is configured with valid URL and key, check Supabase session
-  if (isValidSupabaseConfig(supabaseUrl, supabaseAnonKey)) {
+  if (supabaseUrl && supabaseAnonKey && isValidSupabaseConfig(supabaseUrl, supabaseAnonKey)) {
     const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
       cookies: {
         getAll() {
@@ -70,7 +126,7 @@ export async function proxy(request: NextRequest) {
     if (user) hasSupabaseUser = true;
   }
 
-  const isAuthenticated = Boolean(omahSession || hasSupabaseUser);
+  const isAuthenticated = Boolean(hasOmahSession || hasSupabaseUser);
 
   if (!isAuthenticated && !isPublicRoute) {
     const url = request.nextUrl.clone();

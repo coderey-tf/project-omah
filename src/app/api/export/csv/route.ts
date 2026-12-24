@@ -5,6 +5,7 @@ import { getBudgetsWithSpent } from "@/lib/data/budgets";
 import { getBillsForHousehold } from "@/lib/data/bills";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
+import { verifySessionCookie } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -26,9 +27,9 @@ function generateCsv(headers: string[], rows: (string | number | boolean | null 
 
 export async function GET(request: NextRequest) {
   try {
-    // Auth check: require session cookie or Supabase auth
+    // Auth check: require signed session cookie or Supabase auth
     const cookieStore = await cookies();
-    const omahSession = cookieStore.get("omah_session")?.value;
+    const omahSession = verifySessionCookie(cookieStore.get("omah_session")?.value);
     let isAuthenticated = Boolean(omahSession);
 
     if (!isAuthenticated) {

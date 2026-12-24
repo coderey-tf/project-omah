@@ -2,7 +2,11 @@ package middleware
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -15,17 +19,11 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-const (
-	DefaultTestHouseholdID = "a0000000-0000-4000-8000-000000000001"
-	DefaultTestAdminID     = "a0000000-0000-4000-8000-000000000002"
-)
-
 type SessionCookie struct {
 	ID          string `json:"id"`
 	Email       string `json:"email"`
 	Role        string `json:"role"`
 	HouseholdID string `json:"householdId"`
-	IsTesting   bool   `json:"isTesting"`
 }
 
 // Auth validates authentication via Supabase JWT or omah_session cookie.
@@ -58,38 +56,21 @@ func Auth(cfg *config.Config, queries *database.Queries) fiber.Handler {
 			}
 		}
 
-		// 2. Check omah_session cookie if no valid Bearer token
+		// 2. Check HMAC-signed omah_session cookie if no valid Bearer token
 		if userID == "" {
 			sessionCookie := c.Cookies("omah_session")
 			if sessionCookie != "" {
-				unescaped, err := url.QueryUnescape(sessionCookie)
-				if err != nil {
-					unescaped = sessionCookie
-				}
-
-				var sess SessionCookie
-				if err := json.Unmarshal([]byte(unescaped), &sess); err == nil && sess.ID != "" {
+				if sess, ok := verifySessionCookie(sessionCookie, cfg); ok {
 					userID = sess.ID
 					email = sess.Email
 					householdID = sess.HouseholdID
 					if sess.Role != "" {
 						role = sess.Role
 					}
-
-					if householdID == "" && (sess.IsTesting || strings.Contains(sess.Email, "test") || sess.ID == DefaultTestAdminID) {
-						householdID = DefaultTestHouseholdID
-					}
+				} else {
+					log.Warn().Msg("Rejected invalid or forged omah_session cookie")
 				}
 			}
-		}
-
-		// 3. Fallback for testing mode or browser direct inspection (?dev=1) in development
-		if userID == "" && !cfg.IsProduction() && (cfg.IsTestingMode() || c.Query("dev") == "1" || c.Get("X-Dev-Mode") == "1") {
-			userID = DefaultTestAdminID
-			email = "admin@omahku.local"
-			householdID = DefaultTestHouseholdID
-			role = "ADMIN"
-			log.Debug().Msg("Auth: using dev testing account (?dev=1 or testing mode)")
 		}
 
 		// If still unauthenticated, return 401
@@ -100,59 +81,26 @@ func Auth(cfg *config.Config, queries *database.Queries) fiber.Handler {
 			})
 		}
 
-		// 4. Resolve householdId and ensure valid profile
+		// 4. Verify authenticated user exists in profiles and bind to their authoritative household & role
 		if queries != nil && queries.Pool() != nil {
-			if householdID == "" || householdID == DefaultTestHouseholdID {
-				var dbHouseholdID string
-				err := queries.Pool().QueryRow(
-					context.Background(),
-					"SELECT household_id FROM profiles WHERE id = $1 LIMIT 1",
-					userID,
-				).Scan(&dbHouseholdID)
-
-				if err == nil && dbHouseholdID != "" {
-					householdID = dbHouseholdID
-				} else {
-					// Fallback to first existing household in database
-					var firstHouseholdID string
-					if err := queries.Pool().QueryRow(
-						context.Background(),
-						"SELECT id FROM households ORDER BY created_at ASC LIMIT 1",
-					).Scan(&firstHouseholdID); err == nil && firstHouseholdID != "" {
-						householdID = firstHouseholdID
-					}
-				}
-			}
-
-			if householdID == "" {
-				householdID = DefaultTestHouseholdID
-			}
-
-			// Ensure userID corresponds to a valid profile belonging to this household
-			var verifiedProfileID string
+			var dbHouseholdID, dbRole string
 			err := queries.Pool().QueryRow(
 				context.Background(),
-				"SELECT id FROM profiles WHERE id = $1 AND household_id = $2 LIMIT 1",
-				userID, householdID,
-			).Scan(&verifiedProfileID)
+				"SELECT household_id, role::text FROM profiles WHERE id = $1 LIMIT 1",
+				userID,
+			).Scan(&dbHouseholdID, &dbRole)
 
-			if err != nil || verifiedProfileID == "" {
-				// User does not exist in profiles or belongs to another household.
-				// Find the first profile in this household so foreign keys succeed.
-				var fallbackProfileID string
-				if err := queries.Pool().QueryRow(
-					context.Background(),
-					"SELECT id FROM profiles WHERE household_id = $1 ORDER BY created_at ASC LIMIT 1",
-					householdID,
-				).Scan(&fallbackProfileID); err == nil && fallbackProfileID != "" {
-					log.Debug().Str("incomingUserID", userID).Str("resolvedProfileID", fallbackProfileID).Msg("Auth: mapped user to valid profile in household")
-					userID = fallbackProfileID
-				}
+			if err != nil || dbHouseholdID == "" {
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+					"error":   "Unauthorized",
+					"message": "Authenticated profile not found",
+				})
 			}
-		}
 
-		if householdID == "" {
-			householdID = DefaultTestHouseholdID
+			householdID = dbHouseholdID
+			if dbRole != "" {
+				role = dbRole
+			}
 		}
 
 		// Attach context locals
@@ -165,8 +113,55 @@ func Auth(cfg *config.Config, queries *database.Queries) fiber.Handler {
 	}
 }
 
+func verifySessionCookie(raw string, cfg *config.Config) (SessionCookie, bool) {
+	var sess SessionCookie
+
+	secret := cfg.SessionSecret
+	if len(secret) < 16 {
+		if cfg.IsProduction() {
+			return sess, false
+		}
+		secret = "dev-only-insecure-session-secret-change-me"
+	}
+
+	unescaped, err := url.QueryUnescape(raw)
+	if err != nil {
+		unescaped = raw
+	}
+
+	dotIdx := strings.IndexByte(unescaped, '.')
+	if dotIdx <= 0 {
+		return sess, false
+	}
+
+	payload := unescaped[:dotIdx]
+	sig := unescaped[dotIdx+1:]
+	if payload == "" || sig == "" {
+		return sess, false
+	}
+
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	expectedSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	if !hmac.Equal([]byte(sig), []byte(expectedSig)) {
+		return sess, false
+	}
+
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return sess, false
+	}
+
+	if err := json.Unmarshal(payloadBytes, &sess); err != nil || sess.ID == "" || sess.HouseholdID == "" {
+		return sess, false
+	}
+
+	return sess, true
+}
+
 func parseSupabaseToken(tokenStr string, cfg *config.Config) (jwt.Token, error) {
-	// If a real JWT secret is configured, attempt HMAC-SHA256 signature verification
+	// If a real JWT secret is configured, verify HMAC-SHA256 signature
 	if cfg.SupabaseJWTSecret != "" && cfg.SupabaseJWTSecret != "your-supabase-jwt-secret" {
 		t, err := jwt.Parse([]byte(tokenStr), jwt.WithKey(jwa.HS256, []byte(cfg.SupabaseJWTSecret)))
 		if err == nil {
@@ -176,9 +171,14 @@ func parseSupabaseToken(tokenStr string, cfg *config.Config) (jwt.Token, error) 
 			return nil, err
 		}
 		log.Warn().Err(err).Msg("JWT signature verification failed with configured secret; falling back to payload claims in development")
+		return jwt.ParseInsecure([]byte(tokenStr))
 	}
 
-	// In development or when placeholder secret is used, decode JWT claims directly
+	// Never accept unsigned/unverified JWT tokens in production
+	if cfg.IsProduction() {
+		return nil, fmt.Errorf("SUPABASE_JWT_SECRET is not configured")
+	}
+
 	return jwt.ParseInsecure([]byte(tokenStr))
 }
 

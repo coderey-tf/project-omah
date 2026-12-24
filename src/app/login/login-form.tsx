@@ -2,14 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { signInAction, signUpAction, loginWithTestingAccountAction } from "@/actions/auth-actions";
-import { Mail, Lock, User, Eye, EyeOff, Coffee, ArrowRight, ShieldCheck, AlertCircle, CheckCircle2, Zap } from "lucide-react";
+import { signInAction, signUpAction } from "@/actions/auth-actions";
+import { Mail, Lock, User, Eye, EyeOff, Coffee, ArrowRight, ShieldCheck, AlertCircle, CheckCircle2 } from "lucide-react";
 
-interface LoginFormProps {
-  isConfigured: boolean;
-}
-
-export function LoginForm({ isConfigured }: LoginFormProps) {
+export function LoginForm() {
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
@@ -60,24 +56,6 @@ export function LoginForm({ isConfigured }: LoginFormProps) {
     }
   };
 
-  const handleTestLogin = async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const res = await loginWithTestingAccountAction();
-      if (res.success) {
-        router.push("/");
-        router.refresh();
-      } else {
-        setError(res.error || "Gagal masuk dengan akun testing");
-      }
-    } catch (err: any) {
-      setError(err.message || "Gagal masuk");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   return (
     <div className="w-full max-w-md">
       {/* Branding */}
@@ -98,53 +76,6 @@ export function LoginForm({ isConfigured }: LoginFormProps) {
 
       {/* Main Card */}
       <div className="rounded-[16px] bg-white p-6 sm:p-8 border border-border-card shadow-starbucks-card">
-        {/* Quick Testing Login Button */}
-        <div className="mb-5 p-3.5 rounded-[12px] bg-green-light/40 border border-green-accent/30 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-caption-mono text-[10px] text-starbucks-green font-bold uppercase tracking-wider flex items-center gap-1.5">
-              <Zap className="h-3 w-3 fill-starbucks-green" />
-              AKUN UJI COBA (TESTING)
-            </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white text-house-green font-bold border border-border-card">
-              INSTANT
-            </span>
-          </div>
-          <p className="text-[11px] text-text-black-soft">
-            Masuk langsung ke akun demo khusus uji coba (<b>Keluarga Uji Coba</b>) tanpa perlu konfigurasi email/kata sandi.
-          </p>
-          <button
-            type="button"
-            onClick={handleTestLogin}
-            disabled={isLoading}
-            className="btn-pill w-full inline-flex items-center justify-center gap-1.5 bg-house-green hover:bg-starbucks-green text-white py-2 px-3 text-xs font-semibold shadow-xs transition-all cursor-pointer"
-          >
-            <Zap className="h-3.5 w-3.5" />
-            <span>Masuk Cepat Akun Testing</span>
-          </button>
-          <div className="text-[10px] text-text-black-soft text-center font-mono pt-0.5">
-            Akun uji coba: <span className="text-house-green font-semibold">testing@omah.local</span> (Kata sandi bebas)
-          </div>
-        </div>
-
-        <div className="relative flex py-1 items-center mb-4">
-          <div className="flex-grow border-t border-border-card"></div>
-          <span className="flex-shrink mx-3 font-caption-mono text-[10px] text-text-black-soft font-semibold uppercase">
-            atau gunakan email
-          </span>
-          <div className="flex-grow border-t border-border-card"></div>
-        </div>
-
-        {/* Supabase Key Status Warning if not configured */}
-        {!isConfigured && (
-          <div className="mb-5 p-3 rounded-[10px] bg-amber-50/80 border border-amber-200/80 text-amber-800 text-xs flex items-start gap-2.5">
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-            <div className="leading-relaxed">
-              <span className="font-semibold block">Kunci Supabase Belum Terhubung</span>
-              Silakan masukkan <code className="font-mono bg-amber-100 px-1 py-0.5 rounded text-[11px]">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> di file <code className="font-mono bg-amber-100 px-1 py-0.5 rounded text-[11px]">.env</code> untuk mengaktifkan login cloud.
-            </div>
-          </div>
-        )}
-
         {/* Tab Switcher */}
         <div className="flex rounded-full bg-canvas p-1 mb-5 border border-border-card">
           <button
@@ -273,7 +204,7 @@ export function LoginForm({ isConfigured }: LoginFormProps) {
       {/* Security Note */}
       <div className="flex items-center justify-center gap-1.5 text-text-black-soft text-[11px] mt-6">
         <ShieldCheck className="h-4 w-4 text-starbucks-green" />
-        <span>Terenkripsi privat dengan Supabase Auth & PostgreSQL</span>
+        <span>Terenkripsi privat di PostgreSQL server Anda</span>
       </div>
     </div>
   );
