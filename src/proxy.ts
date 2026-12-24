@@ -1,6 +1,24 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+function isValidSupabaseConfig(url?: string, anonKey?: string): url is string {
+  if (!url || !anonKey) return false;
+  if (
+    anonKey === "placeholder-anon-key" ||
+    anonKey === "your-supabase-anon-key" ||
+    url.includes("[PROJECT_REF]") ||
+    url.includes("placeholder")
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
@@ -26,8 +44,8 @@ export async function proxy(request: NextRequest) {
 
   let hasSupabaseUser = false;
 
-  // If supabase is configured with real key, check Supabase session
-  if (supabaseUrl && supabaseAnonKey && supabaseAnonKey !== "placeholder-anon-key") {
+  // If supabase is configured with valid URL and key, check Supabase session
+  if (isValidSupabaseConfig(supabaseUrl, supabaseAnonKey)) {
     const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
       cookies: {
         getAll() {
