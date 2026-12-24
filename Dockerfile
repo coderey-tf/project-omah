@@ -5,7 +5,7 @@ WORKDIR /app
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@10 --activate
 
 COPY package.json pnpm-lock.yaml ./
 
@@ -17,7 +17,7 @@ WORKDIR /app
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@10 --activate
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -35,7 +35,7 @@ ENV NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
 RUN DIRECT_URL="postgresql://postgres:postgres@localhost:5432/postgres" pnpm prisma generate
-RUN pnpm build
+RUN DIRECT_URL="postgresql://postgres:postgres@localhost:5432/postgres" pnpm build
 
 # ── Stage 3: Runner ────────────────────────────────────────────────────
 FROM node:20-alpine AS runner
