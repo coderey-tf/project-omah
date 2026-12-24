@@ -1,0 +1,7 @@
+bin/
+omahku-api
+omahku-api.exe
+.git
+.env
+*.log
+

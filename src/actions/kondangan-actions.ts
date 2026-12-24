@@ -5,12 +5,10 @@ import { prisma } from "@/lib/prisma";
 import { getOrCreateDefaultHousehold } from "@/lib/data/households";
 import { deleteKondangan } from "@/lib/data/kondangan";
 import { KondanganType, AuditAction, TransactionType, CategoryKind } from "@prisma/client";
+import { apiClient } from "@/lib/api-client";
 
 export async function createKondanganAction(formData: FormData) {
   try {
-    const household = await getOrCreateDefaultHousehold();
-    const currentProfile = household.profiles[0];
-
     const type = (formData.get("type") as KondanganType) || KondanganType.GIVEN;
     const personName = (formData.get("personName") as string)?.trim();
     const eventName = (formData.get("eventName") as string)?.trim();
@@ -32,6 +30,33 @@ export async function createKondanganAction(formData: FormData) {
     }
 
     const amountNum = parseInt(amountStr.replace(/\D/g, ""), 10) || null;
+
+    try {
+      // 1. Primary: Go Backend API
+      const res = await apiClient.createKondangan({
+        type: type as any,
+        personName,
+        eventName,
+        eventDate: eventDateStr,
+        amount: amountNum,
+        giftItem,
+        notes,
+        createTransaction,
+        walletId,
+      });
+
+      revalidatePath("/kondangan");
+      revalidatePath("/transactions");
+      revalidatePath("/");
+
+      return { success: true, recordId: res?.id };
+    } catch (apiErr: any) {
+      console.warn("Go API error, falling back to Prisma for createKondangan:", apiErr?.message);
+    }
+
+    // 2. Fallback: Prisma direct execution
+    const household = await getOrCreateDefaultHousehold();
+    const currentProfile = household.profiles[0];
     const amountBigInt = amountNum ? BigInt(amountNum) : null;
     const eventDate = new Date(`${eventDateStr}T00:00:00.000Z`);
 
@@ -112,6 +137,16 @@ export async function createKondanganAction(formData: FormData) {
 
 export async function deleteKondanganAction(id: string) {
   try {
+    try {
+      // 1. Primary: Go Backend API
+      await apiClient.deleteKondangan(id);
+      revalidatePath("/kondangan");
+      return { success: true };
+    } catch (apiErr: any) {
+      console.warn("Go API error, falling back to Prisma for deleteKondangan:", apiErr?.message);
+    }
+
+    // 2. Fallback: Prisma direct execution
     const household = await getOrCreateDefaultHousehold();
     const currentProfile = household.profiles[0];
 
@@ -148,12 +183,23 @@ export interface ImportKondanganRecordPayload {
 
 export async function importKondanganRecordsAction(records: ImportKondanganRecordPayload[]) {
   try {
-    const household = await getOrCreateDefaultHousehold();
-    const currentProfile = household.profiles[0];
-
     if (!records || records.length === 0) {
       return { success: false, error: "Tidak ada data yang valid untuk diimpor" };
     }
+
+    try {
+      // 1. Primary: Go Backend API
+      const res = await apiClient.importKondangan(records);
+      revalidatePath("/kondangan");
+      revalidatePath("/");
+      return { success: true, count: res?.count || records.length };
+    } catch (apiErr: any) {
+      console.warn("Go API error, falling back to Prisma for importKondangan:", apiErr?.message);
+    }
+
+    // 2. Fallback: Prisma direct execution
+    const household = await getOrCreateDefaultHousehold();
+    const currentProfile = household.profiles[0];
 
     const validData = records
       .filter((r) => r.personName && r.personName.trim().length >= 2 && (r.amount || r.giftItem))

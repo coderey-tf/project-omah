@@ -1,0 +1,93 @@
+name: Deploy OmahKu to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Lint & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: |
+          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        env:
+          DIRECT_URL: "postgresql://postgres:postgres@localhost:5432/postgres"
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        env:
+          DIRECT_URL: "postgresql://postgres:postgres@localhost:5432/postgres"
+        run: pnpm prisma generate
+
+      - name: TypeScript Validation
+        run: pnpm tsc --noEmit
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: api/go.sum
+
+      - name: Verify Go Backend Build
+        working-directory: ./api
+        run: go build -v ./...
+
+  deploy:
+    name: Deploy to VPS
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Execute Remote SSH Commands
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+            TARGET_DIR="${{ secrets.VPS_TARGET_DIR || '/var/www/omahku' }}"
+            
+            echo "🚀 Navigating to $TARGET_DIR..."
+            cd "$TARGET_DIR"
+            
+            echo "📥 Pulling latest changes from GitHub..."
+            git pull origin main
+            
+            echo "🐳 Building and restarting containers..."
+            docker compose up -d --build --remove-orphans
+            
+            echo "🧹 Cleaning up dangling images..."
+            docker image prune -f
+            
+            echo "✅ Deployment finished successfully!"
+

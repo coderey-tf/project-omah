@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { KondanganType } from "@prisma/client";
+import { apiClient } from "@/lib/api-client";
 
 export interface KondanganItem {
   id: string;
@@ -24,6 +25,39 @@ export async function getKondanganRecords(
   totalGiven: number;
   totalCount: number;
 }> {
+  // 1. Primary: Go Backend API
+  try {
+    const res = await apiClient.getKondanganRecords({
+      type: typeFilter ? String(typeFilter) : undefined,
+    });
+
+    if (res?.records) {
+      const formatted: KondanganItem[] = res.records.map((r) => ({
+        id: r.id,
+        householdId,
+        type: r.type as KondanganType,
+        personName: r.personName,
+        eventName: r.eventName,
+        eventDate: r.eventDate,
+        amount: r.amount ?? null,
+        giftItem: r.giftItem ?? null,
+        notes: r.notes ?? null,
+        transactionId: r.transactionId ?? null,
+        createdAt: r.createdAt,
+      }));
+
+      return {
+        records: formatted,
+        totalReceived: res.totalReceived || 0,
+        totalGiven: res.totalGiven || 0,
+        totalCount: formatted.length,
+      };
+    }
+  } catch {
+    // fallback to Prisma
+  }
+
+  // 2. Fallback: Prisma direct execution
   const whereClause: any = {
     householdId,
     deletedAt: null,

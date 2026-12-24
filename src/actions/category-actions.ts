@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getOrCreateDefaultHousehold } from "@/lib/data/households";
 import { CategoryKind } from "@prisma/client";
 import { revalidatePath } from "next/cache";
+import { apiClient } from "@/lib/api-client";
 
 export async function createCategoryAction(data: {
   name: string;
@@ -15,6 +16,27 @@ export async function createCategoryAction(data: {
       return { success: false, error: "Nama kategori wajib diisi" };
     }
 
+    try {
+      // 1. Primary: Go Backend API
+      const res = await apiClient.createCategory({
+        name: data.name.trim(),
+        kind: data.kind,
+        icon: data.icon,
+      });
+
+      revalidatePath("/");
+      revalidatePath("/settings");
+      revalidatePath("/transactions");
+
+      return {
+        success: true,
+        category: res.category,
+      };
+    } catch (apiErr: any) {
+      console.warn("Go API error, falling back to Prisma for createCategory:", apiErr?.message);
+    }
+
+    // 2. Fallback: Prisma direct execution
     const household = await getOrCreateDefaultHousehold();
     const cleanName = data.name.trim();
 
@@ -80,6 +102,20 @@ export async function createCategoryAction(data: {
 
 export async function deleteCategoryAction(categoryId: string) {
   try {
+    try {
+      // 1. Primary: Go Backend API (handles smart archive vs delete)
+      await apiClient.deleteCategory(categoryId);
+
+      revalidatePath("/");
+      revalidatePath("/settings");
+      revalidatePath("/transactions");
+
+      return { success: true };
+    } catch (apiErr: any) {
+      console.warn("Go API error, falling back to Prisma for deleteCategory:", apiErr?.message);
+    }
+
+    // 2. Fallback: Prisma direct execution
     const household = await getOrCreateDefaultHousehold();
 
     const category = await prisma.category.findFirst({

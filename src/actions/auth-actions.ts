@@ -9,6 +9,12 @@ import { MemberRole } from "@prisma/client";
 import { createClient } from "@/lib/supabase/server";
 import { TEST_HOUSEHOLD_ID, TEST_ADMIN_ID } from "@/lib/data/households";
 
+function isSupabaseConfigured(): boolean {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  return Boolean(url && key && key !== "placeholder-anon-key");
+}
+
 function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
@@ -306,7 +312,7 @@ export async function signInAction(email: string, password: string) {
       email === "admin@omah.local" ||
       email.toLowerCase().includes("test") ||
       email.toLowerCase().includes("demo") ||
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY === "placeholder-anon-key";
+      !isSupabaseConfigured();
 
     if (isTestAccount) {
       const cookieStore = await cookies();
@@ -366,7 +372,7 @@ export async function signUpAction(email: string, password: string, displayName:
     const isTestAccount =
       email.toLowerCase().includes("test") ||
       email.toLowerCase().includes("demo") ||
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY === "placeholder-anon-key";
+      !isSupabaseConfigured();
 
     if (isTestAccount) {
       const cookieStore = await cookies();

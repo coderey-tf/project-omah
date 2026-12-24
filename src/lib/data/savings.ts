@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { apiClient } from "@/lib/api-client";
 
 export interface EnrichedSavingsGoal {
   id: string;
@@ -18,12 +19,57 @@ export interface EnrichedSavingsGoal {
  * Mengambil daftar target tabungan aktif untuk household
  */
 export async function getSavingsGoals(householdId: string): Promise<EnrichedSavingsGoal[]> {
+  const now = new Date();
+
+  // 1. Primary: Go Backend API
+  try {
+    const res = await apiClient.getSavingsGoals();
+    if (res?.savingsGoals) {
+      return res.savingsGoals.map((g) => {
+        const targetAmount = Number(g.targetAmount);
+        const savedAmount = Number(g.savedAmount);
+        const remaining = Math.max(0, targetAmount - savedAmount);
+        const percentage = targetAmount > 0 ? Math.min(100, Math.round((savedAmount / targetAmount) * 100)) : 0;
+        const isCompleted = savedAmount >= targetAmount;
+
+        let deadlineFormatted: string | null = null;
+        let daysLeft: number | null = null;
+
+        if (g.deadline) {
+          const deadlineDate = new Date(g.deadline);
+          deadlineFormatted = deadlineDate.toLocaleDateString("id-ID", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+          });
+          const diffTime = deadlineDate.getTime() - now.getTime();
+          daysLeft = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        }
+
+        return {
+          id: g.id,
+          name: g.name,
+          targetAmount,
+          savedAmount,
+          remaining,
+          percentage,
+          deadline: g.deadline || null,
+          deadlineFormatted,
+          daysLeft,
+          isCompleted,
+          createdAt: new Date().toISOString(),
+        };
+      });
+    }
+  } catch {
+    // fallback to Prisma
+  }
+
+  // 2. Fallback: Prisma direct execution
   const goals = await prisma.savingsGoal.findMany({
     where: { householdId, deletedAt: null },
     orderBy: { createdAt: "desc" },
   });
-
-  const now = new Date();
 
   return goals.map((g) => {
     const targetAmount = Number(g.targetAmount);
