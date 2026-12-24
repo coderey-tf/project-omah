@@ -96,7 +96,7 @@ func Auth(cfg *config.Config, queries *database.Queries) fiber.Handler {
 		if userID == "" {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"error":   "Unauthorized",
-				"message": "Valid authentication token or session cookie is required (atau gunakan ?dev=1 untuk pengujian lokal)",
+				"message": "Valid authentication token or session cookie is required",
 			})
 		}
 
